@@ -5,7 +5,13 @@
 
 #include <kiv/opcodes.h>
 
+#include <algorithm>
+#include <memory>
+#include <unordered_map>
+
 #include "bytecode.h"
+#include "codegen.h"
+#include "translate.h"
 
 #if defined(KIV_ENABLE_JIT)
 
@@ -13,115 +19,60 @@
 #include <unistd.h>
 
 #include <cstring>
-#include <initializer_list>
+#include <ostream>
 #include <stdexcept>
 
-// Defined in trampoline_x86_64.S.
-extern "C" int64_t kiv_jit_call(const void* entry);
+// Implemented in the trampoline for each architecture (jit/trampoline_*.S).
+extern "C" int64_t kiv_jit_call(const void* entry, void* locals, void* out);
+
+// Called from generated code to print an integer. Exceptions must not unwind
+// through the generated frames, so they are caught here.
+extern "C" void kiv_jit_print_int(void* out, int64_t v) {
+    try {
+        *static_cast<std::ostream*>(out) << v << '\n';
+    } catch (...) {
+    }
+}
 
 namespace kiv {
 
 namespace {
 
-void emit(std::vector<uint8_t>& out, std::initializer_list<uint8_t> bytes) {
-    out.insert(out.end(), bytes);
-}
-
-// Translates the expression at `ip` into x86-64 machine code.
-//
-// Calling convention of the generated code: no arguments, the result comes
-// back in rax. Intermediate values live on the native stack. Generated code
-// makes no calls, so it needs no stack frame and no special alignment.
-bool translate(const uint8_t* code, size_t len, size_t ip, std::vector<uint8_t>& out,
-               size_t& print_ip) {
-    int depth = 0;
-    size_t i = ip;
-    while (i < len) {
-        switch (code[i]) {
-            case KIV_OP_PUSH_INT: {
-                if (i + 9 > len) {
-                    return false;
-                }
-                const uint64_t imm = static_cast<uint64_t>(read_i64(code + i + 1));
-                emit(out, {0x48, 0xB8});  // mov rax, imm64
-                for (int k = 0; k < 8; ++k) {
-                    out.push_back(static_cast<uint8_t>(imm >> (8 * k)));
-                }
-                emit(out, {0x50});  // push rax
-                ++depth;
-                i += 9;
-                break;
-            }
-
-            case KIV_OP_ADD:
-            case KIV_OP_SUB:
-            case KIV_OP_MUL: {
-                if (depth < 2) {
-                    return false;
-                }
-                emit(out, {0x59, 0x58});  // pop rcx (rhs) ; pop rax (lhs)
-                switch (code[i]) {
-                    case KIV_OP_ADD:
-                        emit(out, {0x48, 0x01, 0xC8});  // add rax, rcx
-                        break;
-                    case KIV_OP_SUB:
-                        emit(out, {0x48, 0x29, 0xC8});  // sub rax, rcx
-                        break;
-                    default:
-                        emit(out, {0x48, 0x0F, 0xAF, 0xC1});  // imul rax, rcx
-                        break;
-                }
-                emit(out, {0x50});  // push rax
-                --depth;
-                ++i;
-                break;
-            }
-
-            case KIV_OP_PRINT:
-                // Only a complete expression, with exactly one value left, can be compiled.
-                if (depth != 1) {
-                    return false;
-                }
-                emit(out, {0x58, 0xC3});  // pop rax ; ret
-                print_ip = i;
-                return true;
-
-            default:
-                // Strings, HALT and anything else stay with the interpreter.
-                return false;
-        }
-    }
-    return false;
+std::unique_ptr<jit::Emitter> make_emitter() {
+#if defined(__x86_64__)
+    return std::make_unique<jit::X64Emitter>();
+#else
+    return std::make_unique<jit::A64Emitter>();
+#endif
 }
 
 } // namespace
 
-JitCache::JitCache() = default;
+JitCache::JitCache(uint32_t threshold) : threshold_(threshold) {}
 
-JitCache::~JitCache() { reset(); }
+JitCache::~JitCache() { reset(0); }
 
 bool JitCache::supported() { return true; }
 
-void JitCache::reset() {
+void JitCache::reset(size_t len) {
     for (const auto& m : mappings_) {
         munmap(m.first, m.second);
     }
     mappings_.clear();
-    regions_.clear();
+    regions_.assign(len, Region{});
     compiled_ = 0;
 }
 
-JitCache::Region JitCache::compile(const uint8_t* code, size_t len, size_t ip) {
-    std::vector<uint8_t> machine_code;
-    size_t print_ip = 0;
-    Region region;
-    if (!translate(code, len, ip, machine_code, print_ip)) {
-        return region;  // entry stays null
+void JitCache::compile(const uint8_t* code, size_t len, size_t ip, Region& region) {
+    std::unique_ptr<jit::Emitter> em = make_emitter();
+    std::vector<uint32_t> slots;
+    const auto helper = reinterpret_cast<uintptr_t>(&kiv_jit_print_int);
+    if (!jit::translate(*em, code, len, ip, slots, helper)) {
+        return;
     }
-    region.entry = install(machine_code);
-    region.print_ip = print_ip;
+    region.entry = install(em->code);
+    region.slots = std::move(slots);
     ++compiled_;
-    return region;
 }
 
 // Copies machine code into fresh pages and makes them executable. The pages
@@ -139,21 +90,37 @@ void* JitCache::install(const std::vector<uint8_t>& machine_code) {
         munmap(mem, size);
         throw std::runtime_error("jit: mprotect failed");
     }
+    // AArch64 has separate instruction and data caches; make the new code visible.
+    auto* begin = static_cast<char*>(mem);
+    __builtin___clear_cache(begin, begin + machine_code.size());
     mappings_.emplace_back(mem, size);
     return mem;
 }
 
-bool JitCache::try_run(const uint8_t* code, size_t len, size_t ip, int64_t& value,
-                       size_t& print_ip) {
-    auto it = regions_.find(ip);
-    if (it == regions_.end()) {
-        it = regions_.emplace(ip, compile(code, len, ip)).first;
-    }
-    if (it->second.entry == nullptr) {
+bool JitCache::try_run(const uint8_t* code, size_t len, size_t ip, Value* locals, size_t nlocals,
+                       std::ostream& out, size_t& resume_ip) {
+    if (ip >= regions_.size()) {
         return false;
     }
-    value = kiv_jit_call(it->second.entry);
-    print_ip = it->second.print_ip;
+    Region& region = regions_[ip];
+    if (region.entry == nullptr) {
+        if (region.attempted || ++region.hits < threshold_) {
+            return false;
+        }
+        region.attempted = true;
+        compile(code, len, ip, region);
+        if (region.entry == nullptr) {
+            return false;
+        }
+    }
+    // The native code writes payloads only, so every local it touches must
+    // already hold an integer.
+    for (uint32_t slot : region.slots) {
+        if (slot >= nlocals || locals[slot].tag != Tag::Int) {
+            return false;
+        }
+    }
+    resume_ip = static_cast<size_t>(kiv_jit_call(region.entry, locals, &out));
     return true;
 }
 
@@ -163,18 +130,16 @@ bool JitCache::try_run(const uint8_t* code, size_t len, size_t ip, int64_t& valu
 
 namespace kiv {
 
-JitCache::JitCache() = default;
+JitCache::JitCache(uint32_t threshold) : threshold_(threshold) {}
 JitCache::~JitCache() = default;
 
 bool JitCache::supported() { return false; }
 
-void JitCache::reset() {}
+void JitCache::reset(size_t) {}
 
-JitCache::Region JitCache::compile(const uint8_t*, size_t, size_t) { return Region{}; }
-
-void* JitCache::install(const std::vector<uint8_t>&) { return nullptr; }
-
-bool JitCache::try_run(const uint8_t*, size_t, size_t, int64_t&, size_t&) { return false; }
+bool JitCache::try_run(const uint8_t*, size_t, size_t, Value*, size_t, std::ostream&, size_t&) {
+    return false;
+}
 
 } // namespace kiv
 

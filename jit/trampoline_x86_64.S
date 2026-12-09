@@ -1,14 +1,14 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: GPL-3.0-or-later                              */
 /* Copyright (C) 2026 kivitas                                             */
 /* Licensed under the GNU GPL v3 or later; see the LICENSE file.           */
 /*                                                                        */
-/* kiv_jit_call(const void *entry) -> int64_t                             */
+/* kiv_jit_call(entry, locals, out) -> int64_t                            */
 /*                                                                        */
-/* Transfers control from the C++ VM into JIT-generated code and back.    */
+/* Transfers control from the C++ VM into a JIT-compiled region and back. */
 /* It saves the callee-saved registers the System V ABI requires, aligns  */
 /* the stack to 16 bytes at the call, and restores everything on return.  */
-/* Generated code can therefore use any scratch register without          */
-/* corrupting the interpreter's state. The result is returned in rax.     */
+/* The region receives locals in rdi and out in rsi, and returns the      */
+/* bytecode offset where the interpreter resumes, in rax.                 */
 /*                                                                        */
 /* Comments use C syntax on purpose: this file goes through the C         */
 /* preprocessor, where a leading '#' would be read as a directive.        */
@@ -26,7 +26,10 @@ kiv_jit_call:
         push    r14
         push    r15
         sub     rsp, 8              /* entry rsp is 8 mod 16; 6 pushes + 8 realign to 0 mod 16 */
-        call    rdi                 /* rdi = generated code entry point */
+        mov     rax, rdi            /* rax = entry point                                    */
+        mov     rdi, rsi            /* region argument 1: locals                            */
+        mov     rsi, rdx            /* region argument 2: output stream                     */
+        call    rax
         add     rsp, 8
         pop     r15
         pop     r14

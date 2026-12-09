@@ -1,0 +1,9 @@
+# Building the list is fine; printing it exceeds the nesting limit (a runtime error).
+let x = [];
+let i = 0;
+while i < 20000 {
+  x = [x];
+  i = i + 1;
+}
+print len(x);
+print x;

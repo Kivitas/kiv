@@ -1,0 +1,8 @@
+# Call-heavy recursion: frames, arguments and returns stay in the interpreter.
+fn fib(n) {
+  if n < 2 {
+    return n;
+  }
+  return fib(n - 1) + fib(n - 2);
+}
+print fib(25);

@@ -1,0 +1,8 @@
+# String building: every concatenation allocates, so this exercises the collector.
+let s = "";
+let i = 0;
+while i < 4000 {
+  s = s + "ab";
+  i = i + 1;
+}
+print len(s);

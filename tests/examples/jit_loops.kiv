@@ -1,0 +1,17 @@
+# Integer loops like this are compiled to native code once they are hot.
+# The result wraps around 64 bits, as it does in the interpreter.
+let i = 0;
+let acc = 0;
+while i < 1000 {
+  acc = acc * 3 + i;
+  if acc < 0 {
+    acc = -acc;
+  }
+  i = i + 1;
+}
+print acc;
+let k = 0;
+while k < 5 {
+  print k * k;
+  k = k + 1;
+}

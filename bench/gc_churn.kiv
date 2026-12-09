@@ -1,0 +1,8 @@
+# Allocates a short-lived list and string on every iteration.
+let i = 0;
+let last = [];
+while i < 200000 {
+  last = [[i], "x" + "y"];
+  i = i + 1;
+}
+print last;

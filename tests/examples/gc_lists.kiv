@@ -1,0 +1,9 @@
+# Each iteration drops the previous list, so the collector must reclaim lists
+# (and the strings and lists inside them) while the program keeps running.
+let i = 0;
+let last = [];
+while i < 300 {
+  last = [[i], "s" + "t"];
+  i = i + 1;
+}
+print last;

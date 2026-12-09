@@ -1,0 +1,16 @@
+# Lists: literals, indexing, assignment into a list, nesting, len, and self-reference.
+let xs = [1, 2, 3];
+print xs;
+print len(xs);
+xs[1] = "two";
+print xs;
+print xs[1] + "!";
+let nested = [[1], [2, [3]], []];
+print nested;
+print nested[1][1][0];
+print len("hello");
+print [];
+let self = [0];
+self[0] = self;
+print len(self);
+print self;

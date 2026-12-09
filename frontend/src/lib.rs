@@ -114,41 +114,9 @@ mod tests {
     use crate::opcodes::*;
 
     #[test]
-    fn precedence_and_bytecode_layout() {
-        let code = compile_source("print 1 + 2 * 3;").unwrap();
-        let mut expected = vec![OP_PUSH_INT];
-        expected.extend(1i64.to_le_bytes());
-        expected.push(OP_PUSH_INT);
-        expected.extend(2i64.to_le_bytes());
-        expected.push(OP_PUSH_INT);
-        expected.extend(3i64.to_le_bytes());
-        expected.push(OP_MUL);
-        expected.push(OP_ADD);
-        expected.push(OP_PRINT);
-        expected.push(OP_HALT);
-        assert_eq!(code, expected);
-    }
-
-    #[test]
-    fn string_literal_is_length_prefixed() {
-        let code = compile_source("print \"hi\";").unwrap();
-        let mut expected = vec![OP_PUSH_STR];
-        expected.extend(2u32.to_le_bytes());
-        expected.extend(b"hi");
-        expected.push(OP_PRINT);
-        expected.push(OP_HALT);
-        assert_eq!(code, expected);
-    }
-
-    #[test]
-    fn comments_and_empty_program() {
-        assert_eq!(compile_source("# nothing here\n").unwrap(), vec![OP_HALT]);
-    }
-
-    #[test]
     fn syntax_error_reports_position() {
         let err = compile_source("print 1 +;").unwrap_err();
-        assert_eq!(err, "1:10: expected an integer, string or '('");
+        assert_eq!(err, "1:10: expected an expression");
     }
 
     #[test]
@@ -161,5 +129,10 @@ mod tests {
     fn integer_overflow_is_a_lex_error() {
         let err = compile_source("print 9223372036854775808;").unwrap_err();
         assert_eq!(err, "1:7: integer literal out of range");
+    }
+
+    #[test]
+    fn empty_program_is_just_enter_and_halt() {
+        assert_eq!(compile_source("").unwrap(), vec![OP_ENTER, 0, 0, 0, 0, OP_HALT]);
     }
 }

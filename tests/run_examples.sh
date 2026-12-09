@@ -5,7 +5,9 @@
 #
 # Runs each tests/examples/*.kiv and compares stdout with the matching .out file.
 # Each script runs in the interpreter, under GC stress, and, when this build has
-# a JIT, with --jit. Also checks that syntax errors exit 1 and runtime errors exit 2.
+# a JIT, with --jit at the default threshold and at threshold 1 (every eligible
+# offset is compiled), with and without GC stress. Error scripts must exit with
+# their expected status in every mode.
 
 set -eu
 
@@ -59,14 +61,32 @@ for src in "$HERE"/examples/*.kiv; do
     if [ "$JIT" = yes ]; then
         check "$src" "$expected" --jit
         check "$src" "$expected" --jit --gc-stress
+        check "$src" "$expected" --jit --jit-threshold 1
+        check "$src" "$expected" --jit --jit-threshold 1 --gc-stress
     fi
 done
 
-expect_status 1 "$HERE/errors/syntax_error.kiv"
-expect_status 2 "$HERE/errors/type_error.kiv"
+# The JIT must actually compile something for the loop example.
 if [ "$JIT" = yes ]; then
-    expect_status 2 "$HERE/errors/type_error.kiv" --jit
+    if ! "$KIV" --jit --jit-threshold 1 --gc-stats "$HERE/examples/jit_loops.kiv" 2>&1 >/dev/null |
+        grep -q '^jit: [1-9][0-9]* regions compiled$'; then
+        echo "FAIL (jit compiled no regions): jit_loops.kiv"
+        fail=1
+    fi
 fi
+
+# Compile errors exit 1; runtime errors exit 2. Each is checked in every mode.
+for src in "$HERE"/errors/*.kiv; do
+    case "$(basename "$src")" in
+        syntax_error.kiv|undefined_variable.kiv|arity.kiv|return_outside.kiv|redeclared.kiv)
+            expect_status 1 "$src" ;;
+        *)
+            expect_status 2 "$src"
+            if [ "$JIT" = yes ]; then
+                expect_status 2 "$src" --jit --jit-threshold 1
+            fi ;;
+    esac
+done
 
 if [ "$fail" -eq 0 ]; then
     echo "examples: all passed (jit: $JIT)"

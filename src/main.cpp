@@ -2,7 +2,7 @@
 // Copyright (C) 2026 kivitas
 // Licensed under the GNU GPL v3 or later; see the LICENSE file.
 //
-// Command-line driver: kiv [--jit] [--gc-stress] [--gc-stats] <script.kiv>
+// Command-line driver: kiv [options] <script.kiv>
 
 #include <cstdint>
 #include <exception>
@@ -26,10 +26,21 @@ constexpr int kExitUsage = 64;
 constexpr int kExitNoInput = 66;
 
 void usage(std::ostream& os) {
-    os << "usage: kiv [--jit] [--gc-stress] [--gc-stats] <script.kiv>\n"
-          "  --jit        compile integer expressions to x86-64 machine code\n"
-          "  --gc-stress  run the garbage collector before every allocation\n"
-          "  --gc-stats   print collector statistics to stderr\n";
+    os << "usage: kiv [options] <script.kiv>\n"
+          "  --jit              compile hot integer regions to native code\n"
+          "  --jit-threshold N  executions before a region is compiled (default 16)\n"
+          "  --gc-stress        run the garbage collector before every allocation\n"
+          "  --gc-stats         print collector and JIT statistics to stderr\n";
+}
+
+// Parses an unsigned decimal option value; returns false if it is not one.
+bool parse_u32(const std::string& text, uint32_t& out) {
+    if (text.empty() || text.size() > 9 ||
+        text.find_first_not_of("0123456789") != std::string::npos) {
+        return false;
+    }
+    out = static_cast<uint32_t>(std::stoul(text));
+    return true;
 }
 
 bool read_file(const std::string& path, std::string& out) {
@@ -54,6 +65,13 @@ int main(int argc, char** argv) {
         const std::string arg = argv[i];
         if (arg == "--jit") {
             opts.jit = true;
+        } else if (arg == "--jit-threshold") {
+            if (i + 1 >= argc || !parse_u32(argv[i + 1], opts.jit_threshold) ||
+                opts.jit_threshold == 0) {
+                std::cerr << "kiv: --jit-threshold needs a positive integer\n";
+                return kExitUsage;
+            }
+            ++i;
         } else if (arg == "--gc-stress") {
             opts.gc_stress = true;
         } else if (arg == "--gc-stats") {
@@ -115,6 +133,9 @@ int main(int argc, char** argv) {
         const auto& s = vm.heap().stats();
         std::cerr << "gc: " << s.collections << " collections, " << s.freed
                   << " objects freed, " << s.live_bytes << " live bytes\n";
+        if (opts.jit) {
+            std::cerr << "jit: " << vm.jit_regions() << " regions compiled\n";
+        }
     }
     return 0;
 }

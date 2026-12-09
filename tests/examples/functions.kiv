@@ -1,0 +1,29 @@
+# Functions take parameters, return values, recurse, and fall off the end to return 0.
+fn add(a, b) {
+  return a + b;
+}
+fn fib(n) {
+  if n < 2 {
+    return n;
+  }
+  return fib(n - 1) + fib(n - 2);
+}
+fn nothing() {
+}
+fn count_down(n) {
+  while n > 0 {
+    n = n - 1;
+  }
+  return n;
+}
+print add(2, 3);
+print fib(15);
+print nothing();
+print count_down(5);
+print add(add(1, 2), add(3, 4));
+print "x" + "y";
+# A function is declared after its first use.
+print later(4);
+fn later(v) {
+  return v * v;
+}

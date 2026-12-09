@@ -14,8 +14,10 @@ namespace kiv {
 
 // Non-moving mark-and-sweep collector.
 //
-// Roots are the VM value stack, registered with set_roots(). Collection runs
-// before an allocation, so every live value must already be on the stack.
+// Roots are the VM value stack, registered with set_roots(). Marking follows
+// references from lists to their items, so cycles are handled by the mark bit.
+// Collection runs before an allocation, so every live value must already be
+// reachable from the roots when an allocation happens.
 class Heap {
 public:
     struct Stats {
@@ -34,12 +36,17 @@ public:
     void set_roots(const std::vector<Value>* roots) { roots_ = roots; }
 
     StringObject* new_string(std::string s);
+    // Copies n values into a new list. The items may point into the roots:
+    // collection never moves them.
+    ListObject* new_list(const Value* items, size_t n);
+    // A list of n copies of fill. fill must be reachable from the roots.
+    ListObject* new_repeated(const Value& fill, size_t n);
     void collect();
 
     const Stats& stats() const { return stats_; }
 
 private:
-    void mark(const Value& v);
+    void link(Object* obj);
     void sweep();
 
     Object* objects_ = nullptr;

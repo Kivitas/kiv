@@ -1,0 +1,22 @@
+# while, if / else if / else, comparisons and logical negation.
+let i = 0;
+let total = 0;
+while i < 10 {
+  if i == 3 {
+    print "three";
+  } else if i == 7 {
+    print "seven";
+  } else {
+    total = total + i;
+  }
+  i = i + 1;
+}
+print total;
+print !0;
+print !5;
+print -3 * -3;
+print 2 < 1;
+print 2 >= 2;
+print "a" != "b";
+print "a" == "a";
+print 1 == "1";

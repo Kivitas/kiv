@@ -1,0 +1,14 @@
+# Variables are declared with let, reassigned with =, and scoped to their block.
+let x = 10;
+let y = x * 2 + 1;
+print y;
+x = x + y;
+print x;
+{
+  let x = "shadow";
+  print x;
+}
+print x;
+let s = "a";
+s = s + "b";
+print s;

@@ -6,16 +6,48 @@
 
 use std::fmt;
 
+/// A 1-based source position.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pos {
+    pub line: usize,
+    pub col: usize,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Token {
+    // Keywords.
     Print,
+    Let,
+    If,
+    Else,
+    While,
+    Fn,
+    Return,
+    Len,
+    Repeat,
+    // Literals and names.
+    Ident(String),
     Int(i64),
     Str(String),
+    // Operators and punctuation.
     Plus,
     Minus,
     Star,
+    Bang,
+    EqEq,
+    NotEq,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Assign,
     LParen,
     RParen,
+    LBrace,
+    RBrace,
+    LBracket,
+    RBracket,
+    Comma,
     Semi,
 }
 
@@ -60,6 +92,33 @@ impl Lexer<'_> {
     fn peek(&mut self) -> Option<char> {
         self.chars.peek().copied()
     }
+
+    /// Consumes the current character and, if the next one is `=`, that too.
+    /// Used for the two-character operators `==`, `!=`, `<=` and `>=`.
+    fn with_equals(&mut self, long: Token, short: Token) -> Token {
+        self.bump();
+        if self.peek() == Some('=') {
+            self.bump();
+            long
+        } else {
+            short
+        }
+    }
+}
+
+fn keyword(word: &str) -> Option<Token> {
+    Some(match word {
+        "print" => Token::Print,
+        "let" => Token::Let,
+        "if" => Token::If,
+        "else" => Token::Else,
+        "while" => Token::While,
+        "fn" => Token::Fn,
+        "return" => Token::Return,
+        "len" => Token::Len,
+        "repeat" => Token::Repeat,
+        _ => return None,
+    })
 }
 
 pub fn tokenize(src: &str) -> Result<Vec<Spanned>, LexError> {
@@ -101,6 +160,10 @@ pub fn tokenize(src: &str) -> Result<Vec<Spanned>, LexError> {
                 lx.bump();
                 Token::Star
             }
+            '=' => lx.with_equals(Token::EqEq, Token::Assign),
+            '!' => lx.with_equals(Token::NotEq, Token::Bang),
+            '<' => lx.with_equals(Token::Le, Token::Lt),
+            '>' => lx.with_equals(Token::Ge, Token::Gt),
             '(' => {
                 lx.bump();
                 Token::LParen
@@ -108,6 +171,26 @@ pub fn tokenize(src: &str) -> Result<Vec<Spanned>, LexError> {
             ')' => {
                 lx.bump();
                 Token::RParen
+            }
+            '{' => {
+                lx.bump();
+                Token::LBrace
+            }
+            '}' => {
+                lx.bump();
+                Token::RBrace
+            }
+            '[' => {
+                lx.bump();
+                Token::LBracket
+            }
+            ']' => {
+                lx.bump();
+                Token::RBracket
+            }
+            ',' => {
+                lx.bump();
+                Token::Comma
             }
             ';' => {
                 lx.bump();
@@ -136,16 +219,15 @@ pub fn tokenize(src: &str) -> Result<Vec<Spanned>, LexError> {
                 }
                 Token::Int(n)
             }
-            c if c.is_alphabetic() => {
+            c if c.is_alphabetic() || c == '_' => {
                 let mut word = String::new();
-                while let Some(ch) = lx.peek().filter(|ch| ch.is_alphanumeric() || *ch == '_') {
+                while let Some(ch) =
+                    lx.peek().filter(|ch| ch.is_alphanumeric() || *ch == '_')
+                {
                     word.push(ch);
                     lx.bump();
                 }
-                match word.as_str() {
-                    "print" => Token::Print,
-                    other => return Err(err(format!("unknown keyword '{other}'"))),
-                }
+                keyword(&word).unwrap_or(Token::Ident(word))
             }
             other => return Err(err(format!("unexpected character '{other}'"))),
         };
@@ -180,5 +262,47 @@ mod tests {
     fn tracks_lines_across_newlines() {
         let toks = tokenize("print\n  1;").unwrap();
         assert_eq!((toks[1].line, toks[1].col), (2, 3));
+    }
+
+    #[test]
+    fn two_character_operators() {
+        let kinds: Vec<Token> = tokenize("== != <= >= = ! < >")
+            .unwrap()
+            .into_iter()
+            .map(|s| s.tok)
+            .collect();
+        assert_eq!(
+            kinds,
+            vec![
+                Token::EqEq,
+                Token::NotEq,
+                Token::Le,
+                Token::Ge,
+                Token::Assign,
+                Token::Bang,
+                Token::Lt,
+                Token::Gt
+            ]
+        );
+    }
+
+    #[test]
+    fn identifiers_and_keywords() {
+        let kinds: Vec<Token> = tokenize("let _x1 = whilst; while")
+            .unwrap()
+            .into_iter()
+            .map(|s| s.tok)
+            .collect();
+        assert_eq!(
+            kinds,
+            vec![
+                Token::Let,
+                Token::Ident("_x1".into()),
+                Token::Assign,
+                Token::Ident("whilst".into()),
+                Token::Semi,
+                Token::While
+            ]
+        );
     }
 }

@@ -21,25 +21,38 @@ Heap::~Heap() {
     }
 }
 
+void Heap::link(Object* obj) {
+    obj->next = objects_;
+    objects_ = obj;
+    bytes_ += obj->bytes;
+}
+
 StringObject* Heap::new_string(std::string s) {
     // Collect first: the new object is not yet reachable from any root.
     if (stress_ || bytes_ >= threshold_) {
         collect();
     }
     auto* obj = new StringObject(std::move(s));
-    obj->next = objects_;
-    objects_ = obj;
-    bytes_ += obj->bytes;
+    link(obj);
     return obj;
 }
 
-void Heap::mark(const Value& v) {
-    if (v.tag != Tag::Str || v.obj == nullptr || v.obj->marked) {
-        return;
+ListObject* Heap::new_list(const Value* items, size_t n) {
+    if (stress_ || bytes_ >= threshold_) {
+        collect();
     }
-    // Strings hold no references. A container type would push its children
-    // onto a worklist here.
-    v.obj->marked = true;
+    auto* obj = new ListObject(items, n);
+    link(obj);
+    return obj;
+}
+
+ListObject* Heap::new_repeated(const Value& fill, size_t n) {
+    if (stress_ || bytes_ >= threshold_) {
+        collect();
+    }
+    auto* obj = new ListObject(n, fill);
+    link(obj);
+    return obj;
 }
 
 void Heap::sweep() {
@@ -59,11 +72,32 @@ void Heap::sweep() {
 }
 
 void Heap::collect() {
+    // Explicit worklist rather than recursion, so deep nesting cannot overflow the C stack.
+    std::vector<Object*> gray;
+    auto shade = [&gray](const Value& v) {
+        if (v.tag == Tag::Int || v.obj == nullptr || v.obj->marked) {
+            return;
+        }
+        v.obj->marked = true;
+        gray.push_back(v.obj);
+    };
+
     if (roots_ != nullptr) {
         for (const Value& v : *roots_) {
-            mark(v);
+            shade(v);
         }
     }
+    while (!gray.empty()) {
+        Object* obj = gray.back();
+        gray.pop_back();
+        if (obj->kind == Kind::List) {
+            for (const Value& item : static_cast<ListObject*>(obj)->items) {
+                shade(item);
+            }
+        }
+        // Strings hold no references.
+    }
+
     sweep();
     stats_.collections++;
     stats_.live_bytes = bytes_;
