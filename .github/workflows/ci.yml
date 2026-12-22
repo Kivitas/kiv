@@ -1,0 +1,44 @@
+name: CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Release
+            mode: release
+            jit: auto
+          - name: Debug
+            mode: debug
+            jit: auto
+          - name: Sanitizers
+            mode: asan
+            jit: auto
+          - name: Interpreter only
+            mode: release
+            jit: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify Rust formatting and lints
+        if: matrix.name == 'Release'
+        run: |
+          rustup component add rustfmt clippy
+          cargo fmt --manifest-path frontend/Cargo.toml --check
+          cargo clippy --manifest-path frontend/Cargo.toml --locked --all-targets -- -D warnings
+      - name: Build and test
+        env:
+          MODE: ${{ matrix.mode }}
+          JIT: ${{ matrix.jit }}
+          ASAN_OPTIONS: detect_leaks=1
+          UBSAN_OPTIONS: halt_on_error=1
+        run: make -j2 WERROR=1 test
