@@ -14,7 +14,7 @@ namespace kiv {
 
 // Compiles integer-only expressions to native x86-64 code.
 //
-// A region starts at a bytecode offset and covers PUSH_INT, ADD, SUB and MUL
+// A region starts at a bytecode offset and covers PUSH_INT, ADD, SUB MUL and NEG
 // up to the PRINT that consumes the expression's single result. Any other
 // opcode means the region is left to the interpreter.
 //

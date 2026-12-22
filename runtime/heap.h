@@ -21,7 +21,7 @@ public:
     struct Stats {
         size_t collections = 0;
         size_t freed = 0;
-        size_t live_bytes = 0;  // as of the most recent collection
+        size_t live_bytes = 0;  // currently accounted bytes
     };
 
     // stress = true collects before every allocation (useful for testing).

@@ -30,6 +30,7 @@ StringObject* Heap::new_string(std::string s) {
     obj->next = objects_;
     objects_ = obj;
     bytes_ += obj->bytes;
+    stats_.live_bytes = bytes_;
     return obj;
 }
 

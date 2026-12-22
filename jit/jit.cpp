@@ -14,7 +14,6 @@
 
 #include <cstring>
 #include <initializer_list>
-#include <stdexcept>
 
 // Defined in trampoline_x86_64.S.
 extern "C" int64_t kiv_jit_call(const void* entry);
@@ -22,6 +21,10 @@ extern "C" int64_t kiv_jit_call(const void* entry);
 namespace kiv {
 
 namespace {
+
+// Bound compilation work and native stack usage per expression.
+constexpr size_t kMaxRegionBytes = 4096;
+constexpr size_t kMaxStackValues = 128;
 
 void emit(std::vector<uint8_t>& out, std::initializer_list<uint8_t> bytes) {
     out.insert(out.end(), bytes);
@@ -34,12 +37,12 @@ void emit(std::vector<uint8_t>& out, std::initializer_list<uint8_t> bytes) {
 // makes no calls, so it needs no stack frame and no special alignment.
 bool translate(const uint8_t* code, size_t len, size_t ip, std::vector<uint8_t>& out,
                size_t& print_ip) {
-    int depth = 0;
+    size_t depth = 0;
     size_t i = ip;
-    while (i < len) {
+    while (i < len && i - ip <= kMaxRegionBytes) {
         switch (code[i]) {
             case KIV_OP_PUSH_INT: {
-                if (i + 9 > len) {
+                if (len - i < 9 || depth == kMaxStackValues) {
                     return false;
                 }
                 const uint64_t imm = static_cast<uint64_t>(read_i64(code + i + 1));
@@ -52,6 +55,14 @@ bool translate(const uint8_t* code, size_t len, size_t ip, std::vector<uint8_t>&
                 i += 9;
                 break;
             }
+
+            case KIV_OP_NEG:
+                if (depth == 0) {
+                    return false;
+                }
+                emit(out, {0x58, 0x48, 0xF7, 0xD8, 0x50});  // pop rax; neg rax; push rax
+                ++i;
+                break;
 
             case KIV_OP_ADD:
             case KIV_OP_SUB:
@@ -120,26 +131,35 @@ JitCache::Region JitCache::compile(const uint8_t* code, size_t len, size_t ip) {
     }
     region.entry = install(machine_code);
     region.print_ip = print_ip;
-    ++compiled_;
+    if (region.entry != nullptr) {
+        ++compiled_;
+    }
     return region;
 }
 
 // Copies machine code into fresh pages and makes them executable. The pages
 // are never writable and executable at the same time (W^X).
 void* JitCache::install(const std::vector<uint8_t>& machine_code) {
-    const size_t page = static_cast<size_t>(sysconf(_SC_PAGESIZE));
+    const long page_size = sysconf(_SC_PAGESIZE);
+    if (page_size <= 0) {
+        return nullptr;
+    }
+    const size_t page = static_cast<size_t>(page_size);
     const size_t size = (machine_code.size() + page - 1) / page * page;
+    mappings_.emplace_back(nullptr, size);
 
     void* mem = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (mem == MAP_FAILED) {
-        throw std::runtime_error("jit: mmap failed");
+        mappings_.pop_back();
+        return nullptr;
     }
     std::memcpy(mem, machine_code.data(), machine_code.size());
     if (mprotect(mem, size, PROT_READ | PROT_EXEC) != 0) {
         munmap(mem, size);
-        throw std::runtime_error("jit: mprotect failed");
+        mappings_.pop_back();
+        return nullptr;
     }
-    mappings_.emplace_back(mem, size);
+    mappings_.back().first = mem;
     return mem;
 }
 

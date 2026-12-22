@@ -8,6 +8,7 @@
 # ---------------------------------------------------------------- user knobs
 # MODE: release | debug | asan.  V=1: echo full commands.  WERROR=1: warnings are errors.
 MODE    ?= release
+JIT     ?= auto
 V       ?= 0
 WERROR  ?= 0
 PREFIX  ?= /usr/local
@@ -44,12 +45,22 @@ else
   $(error unknown MODE '$(MODE)' (use release, debug or asan))
 endif
 
-BUILD  := build/$(MODE)
-TARGET := $(BUILD)/kiv
-
 # ------------------------------------------------------------ platform
 UNAME_S := $(shell uname -s)
 UNAME_M := $(shell uname -m)
+
+JIT_SUPPORTED := $(if $(filter Linux/x86_64,$(UNAME_S)/$(UNAME_M)),yes,no)
+ifeq ($(JIT),auto)
+  JIT_ENABLED := $(JIT_SUPPORTED)
+else ifeq ($(JIT),0)
+  JIT_ENABLED := no
+  BUILD_SUFFIX := -nojit
+else
+  $(error unknown JIT '$(JIT)' (use auto or 0))
+endif
+
+BUILD  := build/$(MODE)$(BUILD_SUFFIX)
+TARGET := $(BUILD)/kiv
 
 # ------------------------------------------------------------ C++ flags
 CXXSTD   := -std=c++17
@@ -71,7 +82,7 @@ JIT_ASM     :=
 
 # The JIT is x86-64 and uses mmap/mprotect, so only Linux/x86-64 enables it.
 # Other platforms build the interpreter alone; --jit then reports it is unavailable.
-ifeq ($(UNAME_S)/$(UNAME_M),Linux/x86_64)
+ifeq ($(JIT_ENABLED),yes)
   CPPFLAGS += -DKIV_ENABLE_JIT=1
   JIT_ASM  := jit/trampoline_x86_64.S
 endif
@@ -79,7 +90,9 @@ endif
 CXX_SRCS := $(RUNTIME_SRC) $(MAIN_SRC) $(JIT_SRC)
 OBJS     := $(patsubst %.cpp,$(BUILD)/%.o,$(CXX_SRCS)) \
             $(patsubst %.S,$(BUILD)/%.o,$(JIT_ASM))
-DEPS     := $(patsubst %.cpp,$(BUILD)/%.d,$(CXX_SRCS))
+TEST_OBJ := $(BUILD)/tests/runtime.o
+TEST_BIN := $(BUILD)/tests/runtime
+DEPS     := $(patsubst %.cpp,$(BUILD)/%.d,$(CXX_SRCS)) $(TEST_OBJ:.o=.d)
 
 RUST_DIR   := frontend
 RUST_OUT   := $(RUST_DIR)/target/$(CARGO_PROFILE)
@@ -89,7 +102,7 @@ RUST_FLAGS := $(if $(filter release,$(CARGO_PROFILE)),--release,)
 
 # ------------------------------------------------------------ targets
 .DEFAULT_GOAL := all
-.PHONY: all test test-rust test-examples install uninstall clean distclean help
+.PHONY: all test test-rust test-runtime test-examples install uninstall clean distclean help
 
 all: $(TARGET)  ## Build the kiv binary (default)
 
@@ -114,14 +127,21 @@ $(BUILD)/%.o: %.S
 
 -include $(DEPS)
 
-test: test-rust test-examples  ## Run all tests (cargo tests + example scripts)
+test: test-rust test-runtime test-examples  ## Run frontend, runtime, and CLI tests
 
 test-rust:  ## Run the Rust frontend unit tests
 	$(ECHO) "  TEST    frontend"
 	$(Q)cd $(RUST_DIR) && $(CARGO) test --locked
 
+$(TEST_BIN): $(TEST_OBJ) $(filter-out $(BUILD)/src/main.o,$(OBJS))
+	$(ECHO) "  LD      $@"
+	$(Q)$(CXX) $(CXXFLAGS) -o $@ $^ $(LDLIBS)
+
+test-runtime: $(TEST_BIN)  ## Test the VM and native code directly
+	$(Q)$(TEST_BIN)
+
 test-examples: $(TARGET)  ## Run the example scripts against the built binary
-	$(Q)sh tests/run_examples.sh $(TARGET)
+	$(Q)sh tests/run_examples.sh $(TARGET) $(JIT_ENABLED)
 
 install: $(TARGET)  ## Install kiv into $(PREFIX)/bin (override with PREFIX= or DESTDIR=)
 	@if [ "$(MODE)" != release ]; then echo "warning: installing a $(MODE) build" >&2; fi
@@ -143,6 +163,7 @@ help:  ## Show targets and variables
 	@echo ""
 	@echo "variables (current value in brackets):"
 	@echo "  MODE=release|debug|asan  [$(MODE)]"
+	@echo "  JIT=auto|0                 [$(JIT)]"
 	@echo "  V=1                      echo full commands [$(V)]"
 	@echo "  WERROR=1                 warnings are errors [$(WERROR)]"
 	@echo "  CXX=, CARGO=, PREFIX=, DESTDIR=  [$(CXX), $(CARGO), $(PREFIX), $(DESTDIR)]"

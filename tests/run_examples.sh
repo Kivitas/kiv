@@ -9,7 +9,8 @@
 
 set -eu
 
-KIV=${1:?usage: run_examples.sh path/to/kiv}
+KIV=${1:?usage: run_examples.sh path/to/kiv yes|no}
+JIT=${2:?pass yes or no for JIT support}
 HERE=$(cd "$(dirname "$0")" && pwd)
 TMP=$(mktemp)
 trap 'rm -f "$TMP"' EXIT
@@ -20,7 +21,7 @@ check() {
     script=$1
     expected=$2
     shift 2
-    if ! "$KIV" "$@" "$script" > "$TMP" 2> /dev/null; then
+    if ! "$KIV" "$@" "$script" > "$TMP"; then
         echo "FAIL (non-zero exit): kiv $* $script"
         fail=1
         return
@@ -47,9 +48,10 @@ expect_status() {
     fi
 }
 
-JIT=no
-if "$KIV" --jit /dev/null > /dev/null 2>&1; then
-    JIT=yes
+if [ "$JIT" = yes ]; then
+    expect_status 0 /dev/null --jit
+else
+    expect_status 64 /dev/null --jit
 fi
 
 for src in "$HERE"/examples/*.kiv; do
@@ -67,6 +69,18 @@ expect_status 2 "$HERE/errors/type_error.kiv"
 expect_status 2 "$HERE/errors/condition_type_error.kiv" --gc-stress
 if [ "$JIT" = yes ]; then
     expect_status 2 "$HERE/errors/type_error.kiv" --jit
+fi
+
+# Check-only mode reports syntax errors without evaluating valid scripts.
+check "$HERE/examples/arith.kiv" /dev/null --check
+expect_status 0 "$HERE/errors/type_error.kiv" --check
+expect_status 1 "$HERE/errors/syntax_error.kiv" --check
+expect_status 66 "$HERE"
+expect_status 66 "$HERE/missing.kiv"
+
+if ! printf 'print 3;\n' | "$KIV" - > "$TMP" || [ "$(cat "$TMP")" != 3 ]; then
+    echo "FAIL (stdin)"
+    fail=1
 fi
 
 if [ "$fail" -eq 0 ]; then
