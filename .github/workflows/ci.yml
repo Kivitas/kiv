@@ -8,7 +8,7 @@ permissions:
 jobs:
   test:
     name: ${{ matrix.name }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -25,6 +25,10 @@ jobs:
           - name: Interpreter only
             mode: release
             jit: '0'
+          - name: macOS interpreter
+            os: macos-15
+            mode: release
+            jit: auto
     steps:
       - uses: actions/checkout@v4
         with:
@@ -41,4 +45,11 @@ jobs:
           JIT: ${{ matrix.jit }}
           ASAN_OPTIONS: detect_leaks=1
           UBSAN_OPTIONS: halt_on_error=1
-        run: make -j2 WERROR=1 test
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            make_bin=make
+            if command -v gmake >/dev/null; then make_bin=gmake; fi
+            "$make_bin" -j2 WERROR=1 test CXX=clang++
+          else
+            make -j2 WERROR=1 test
+          fi

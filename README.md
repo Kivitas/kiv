@@ -10,23 +10,20 @@ only the Rust standard library, so building Kiv does not require fetching crates
 
 ```sh
 make
-./build/release/kiv tests/examples/control_flow.kiv
+./build/release/kiv tests/examples/functions.kiv
 printf 'print "hello, " + "world";\n' | ./build/release/kiv -
 make test
 ```
 
 ```kiv
-let count = 3;
-let message = "kiv";
-while count > 0 {
-    message = message + "!";
-    count = count - 1;
+fn factorial(n) {
+    if n <= 1 {
+        return 1;
+    }
+    return n * factorial(n - 1);
 }
-if message == "kiv!!!" {
-    print message;
-} else {
-    print "unexpected result";
-}
+
+print factorial(6);  # 720
 ```
 
 See the [language reference](docs/language.md) for syntax, scoping rules, and
@@ -43,10 +40,15 @@ kiv [options] [--] <script.kiv | ->
 | `-` | Read source from standard input. |
 | `--` | Treat subsequent arguments as operands, including filenames starting with `-`. |
 | `--check` | Compile the script and report compile errors without executing it. |
+| `--disassemble` | Compile and list bytecode on standard output. |
+| `-V`, `--version` | Show the installed Kiv version. |
 | `--jit` | Enable native compilation of supported integer print expressions on Linux/x86-64 builds with the JIT enabled. |
 | `--gc-stress` | Collect before every string allocation. |
 | `--gc-stats` | Print collection counts, freed objects, and currently accounted heap bytes to standard error after execution. |
 | `-h`, `--help` | Show usage. |
+
+Use either `--check` or `--disassemble` to inspect a script. Both skip
+execution, and each can read from a file or standard input.
 
 Output from `print` goes to standard output. Diagnostics go to standard error.
 Exit codes are `0` for success, `1` for a compile error, `2` for a runtime
@@ -65,7 +67,8 @@ cargo clippy --manifest-path frontend/Cargo.toml --locked --all-targets -- -D wa
 
 Builds use `build/<mode>/kiv`, with a `-nojit` suffix on the directory for
 `JIT=0`. Sanitizer mode instruments the C++ components with AddressSanitizer
-and UndefinedBehaviorSanitizer. Use `make help` for build options, including
+and UndefinedBehaviorSanitizer. CI also builds and tests the interpreter
+with Clang on macOS. Use `make help` for build options, including
 installation and cleanup.
 
 | Path | Role |
