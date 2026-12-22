@@ -18,9 +18,12 @@ typedef struct KivBytes {
     size_t len;
 } KivBytes;
 
+// Returns a statically allocated, NUL-terminated version string.
+const char *kiv_version(void);
+
 // Compiles UTF-8 source text to bytecode.
-// Returns 0 and fills *code on success; returns 1 and fills *err with a
-// "line:col: message" description on failure. Release both buffers with
+// Returns 0 and fills *code on success. Returns 1 and fills *err with a
+// diagnostic, optionally prefixed with "line:col:". Release both buffers with
 // kiv_bytes_free(). Returns 2 if an argument is invalid.
 int kiv_compile(const uint8_t *src, size_t src_len, KivBytes *code, KivBytes *err);
 

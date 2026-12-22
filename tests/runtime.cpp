@@ -202,6 +202,17 @@ void test_jit() {
 
     jit.reset();
     code.clear();
+    push(code, 0);
+    push(code, 5);
+    code.push_back(KIV_OP_SUB);
+    push(code, 0);
+    code.insert(code.end(), {KIV_OP_LT, KIV_OP_PRINT, KIV_OP_HALT});
+    require(jit.try_run(code.data(), code.size(), 0, result, print_ip) && result == 1 &&
+                print_ip < code.size() && code[print_ip] == KIV_OP_PRINT,
+            "JIT did not preserve signed comparison");
+
+    jit.reset();
+    code.clear();
     for (size_t i = 0; i < 256; ++i) {
         push(code, 1);
     }

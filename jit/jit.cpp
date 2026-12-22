@@ -30,6 +30,13 @@ void emit(std::vector<uint8_t>& out, std::initializer_list<uint8_t> bytes) {
     out.insert(out.end(), bytes);
 }
 
+// The operands have already been popped into rax (lhs) and rcx (rhs).
+void emit_comparison(std::vector<uint8_t>& out, uint8_t condition) {
+    emit(out, {0x48, 0x39, 0xC8});       // cmp rax, rcx
+    emit(out, {0x0F, condition, 0xC0});  // setcc al
+    emit(out, {0x0F, 0xB6, 0xC0});       // movzx eax, al (zero-extends rax)
+}
+
 // Translates the expression at `ip` into x86-64 machine code.
 //
 // Calling convention of the generated code: no arguments, the result comes
@@ -66,7 +73,13 @@ bool translate(const uint8_t* code, size_t len, size_t ip, std::vector<uint8_t>&
 
             case KIV_OP_ADD:
             case KIV_OP_SUB:
-            case KIV_OP_MUL: {
+            case KIV_OP_MUL:
+            case KIV_OP_EQ:
+            case KIV_OP_NE:
+            case KIV_OP_LT:
+            case KIV_OP_LE:
+            case KIV_OP_GT:
+            case KIV_OP_GE: {
                 if (depth < 2) {
                     return false;
                 }
@@ -78,9 +91,15 @@ bool translate(const uint8_t* code, size_t len, size_t ip, std::vector<uint8_t>&
                     case KIV_OP_SUB:
                         emit(out, {0x48, 0x29, 0xC8});  // sub rax, rcx
                         break;
-                    default:
+                    case KIV_OP_MUL:
                         emit(out, {0x48, 0x0F, 0xAF, 0xC1});  // imul rax, rcx
                         break;
+                    case KIV_OP_EQ: emit_comparison(out, 0x94); break;  // sete
+                    case KIV_OP_NE: emit_comparison(out, 0x95); break;  // setne
+                    case KIV_OP_LT: emit_comparison(out, 0x9C); break;  // setl
+                    case KIV_OP_LE: emit_comparison(out, 0x9E); break;  // setle
+                    case KIV_OP_GT: emit_comparison(out, 0x9F); break;  // setg
+                    case KIV_OP_GE: emit_comparison(out, 0x9D); break;  // setge
                 }
                 emit(out, {0x50});  // push rax
                 --depth;

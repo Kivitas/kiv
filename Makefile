@@ -71,10 +71,14 @@ endif
 CXXFLAGS ?=
 CXXFLAGS += $(OPTFLAGS) $(SANFLAGS) $(CXXSTD) $(WARNINGS)
 CPPFLAGS += -Iinclude -Iruntime -Ijit
-LDLIBS   := -lpthread -ldl -lm
+ifeq ($(UNAME_S),Darwin)
+  LDLIBS := -lm
+else
+  LDLIBS := -lpthread -ldl -lm
+endif
 
 # ------------------------------------------------------------ sources
-RUNTIME_SRC := runtime/heap.cpp runtime/vm.cpp
+RUNTIME_SRC := runtime/heap.cpp runtime/vm.cpp runtime/disassemble.cpp
 MAIN_SRC    := src/main.cpp
 # jit.cpp is always built; it selects the real JIT or a stub with #if.
 JIT_SRC     := jit/jit.cpp
@@ -106,9 +110,18 @@ RUST_FLAGS := $(if $(filter release,$(CARGO_PROFILE)),--release,)
 
 all: $(TARGET)  ## Build the kiv binary (default)
 
+# Publish a complete executable so a failed or concurrent link cannot leave a
+# partially written target behind.
+define link
+$(ECHO) "  LD      $@"
+$(Q)set -e; link_dir=$$(mktemp -d "$@.link.XXXXXX"); \
+	trap 'rm -f "$$link_dir/bin"; rmdir "$$link_dir"' 0; \
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o "$$link_dir/bin" $^ $(LDLIBS); \
+	mv -f "$$link_dir/bin" "$@"
+endef
+
 $(TARGET): $(OBJS) $(RUST_LIB)
-	$(ECHO) "  LD      $@"
-	$(Q)$(CXX) $(CXXFLAGS) $(SANFLAGS) -o $@ $(OBJS) $(RUST_LIB) $(LDLIBS)
+	$(link)
 
 $(RUST_LIB): $(RUST_SRCS)
 	$(ECHO) "  CARGO   frontend ($(CARGO_PROFILE))"
@@ -134,8 +147,7 @@ test-rust:  ## Run the Rust frontend unit tests
 	$(Q)cd $(RUST_DIR) && $(CARGO) test --locked
 
 $(TEST_BIN): $(TEST_OBJ) $(filter-out $(BUILD)/src/main.o,$(OBJS))
-	$(ECHO) "  LD      $@"
-	$(Q)$(CXX) $(CXXFLAGS) -o $@ $^ $(LDLIBS)
+	$(link)
 
 test-runtime: $(TEST_BIN)  ## Test the VM and native code directly
 	$(Q)$(TEST_BIN)

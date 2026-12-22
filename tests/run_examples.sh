@@ -75,12 +75,42 @@ fi
 check "$HERE/examples/arith.kiv" /dev/null --check
 expect_status 0 "$HERE/errors/type_error.kiv" --check
 expect_status 1 "$HERE/errors/syntax_error.kiv" --check
+expect_status 1 "$HERE/errors/syntax_error.kiv" --disassemble
+expect_status 64 /dev/null --check --disassemble
 expect_status 66 "$HERE"
 expect_status 66 "$HERE/missing.kiv"
+
+if ! "$KIV" --version > "$TMP" || ! grep -Eq '^kiv [0-9]+\.[0-9]+\.[0-9]+$' "$TMP"; then
+    echo "FAIL (version)"
+    fail=1
+fi
 
 if ! printf 'print 3;\n' | "$KIV" - > "$TMP" || [ "$(cat "$TMP")" != 3 ]; then
     echo "FAIL (stdin)"
     fail=1
+fi
+
+if ! printf 'print 3;\n' | "$KIV" --disassemble - > "$TMP" ||
+   ! printf '0 PUSH_INT 3\n9 PRINT\n10 HALT\n' | cmp -s - "$TMP"; then
+    echo "FAIL (disassembly)"
+    fail=1
+fi
+if ! "$KIV" --disassemble "$HERE/errors/type_error.kiv" > "$TMP"; then
+    echo "FAIL (disassembly evaluated the script)"
+    fail=1
+fi
+
+if diagnostic=$(printf '\tprint "é" +;\n' | "$KIV" --check - 2>&1); then
+    echo "FAIL (expected a compile error)"
+    fail=1
+else
+    status=$?
+    expected=$(printf '%s\n  \tprint "é" +;\n  \t%11s^' '-:1:13: expected an expression' '')
+    if [ "$status" -ne 1 ] || [ "$diagnostic" != "$expected" ]; then
+        echo "FAIL (source diagnostic)"
+        printf '%s\n' "$diagnostic"
+        fail=1
+    fi
 fi
 
 if [ "$fail" -eq 0 ]; then

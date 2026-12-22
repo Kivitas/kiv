@@ -23,6 +23,12 @@ pub fn compile_source(src: &str) -> Result<Vec<u8>, String> {
     compiler::compile(&program)
 }
 
+/// Returns the frontend package version as a process-lifetime C string.
+#[no_mangle]
+pub extern "C" fn kiv_version() -> *const std::os::raw::c_char {
+    concat!(env!("CARGO_PKG_VERSION"), "\0").as_ptr().cast()
+}
+
 /// Buffer handed across the C ABI. Allocated here, released by `kiv_bytes_free`.
 #[repr(C)]
 pub struct KivBytes {
