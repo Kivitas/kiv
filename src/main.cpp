@@ -5,6 +5,7 @@
 #include <charconv>
 #include <cstdint>
 #include <exception>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <string>
@@ -61,6 +62,11 @@ bool read_source(std::istream& in, std::string& source) {
 bool read_path(const std::string& path, std::string& source) {
     if (path == "-") {
         return read_source(std::cin, source);
+    }
+    // Some standard libraries report EOF when reading a directory.
+    std::error_code error;
+    if (std::filesystem::is_directory(path, error)) {
+        return false;
     }
     std::ifstream file(path, std::ios::binary);
     return file && read_source(file, source);
