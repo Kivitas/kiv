@@ -11,6 +11,19 @@ pub const OP_SUB: u8 = 0x04;
 pub const OP_MUL: u8 = 0x05;
 pub const OP_PRINT: u8 = 0x06;
 pub const OP_HALT: u8 = 0x07;
+pub const OP_NEG: u8 = 0x08;
+pub const OP_EQ: u8 = 0x09;
+pub const OP_NE: u8 = 0x0A;
+pub const OP_LT: u8 = 0x0B;
+pub const OP_LE: u8 = 0x0C;
+pub const OP_GT: u8 = 0x0D;
+pub const OP_GE: u8 = 0x0E;
+pub const OP_DECLARE_LOCAL: u8 = 0x0F;
+pub const OP_LOAD_LOCAL: u8 = 0x10;
+pub const OP_STORE_LOCAL: u8 = 0x11;
+pub const OP_TRUNCATE_LOCALS: u8 = 0x12;
+pub const OP_JUMP: u8 = 0x13;
+pub const OP_JUMP_IF_FALSE: u8 = 0x14;
 
 #[cfg(test)]
 mod tests {
@@ -27,6 +40,19 @@ mod tests {
             ("MUL", OP_MUL),
             ("PRINT", OP_PRINT),
             ("HALT", OP_HALT),
+            ("NEG", OP_NEG),
+            ("EQ", OP_EQ),
+            ("NE", OP_NE),
+            ("LT", OP_LT),
+            ("LE", OP_LE),
+            ("GT", OP_GT),
+            ("GE", OP_GE),
+            ("DECLARE_LOCAL", OP_DECLARE_LOCAL),
+            ("LOAD_LOCAL", OP_LOAD_LOCAL),
+            ("STORE_LOCAL", OP_STORE_LOCAL),
+            ("TRUNCATE_LOCALS", OP_TRUNCATE_LOCALS),
+            ("JUMP", OP_JUMP),
+            ("JUMP_IF_FALSE", OP_JUMP_IF_FALSE),
         ];
         for (name, value) in pairs {
             let needle = format!("KIV_OP_{name} = 0x{value:02X}");

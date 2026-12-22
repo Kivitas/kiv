@@ -148,13 +148,42 @@ mod tests {
     #[test]
     fn syntax_error_reports_position() {
         let err = compile_source("print 1 +;").unwrap_err();
-        assert_eq!(err, "1:10: expected an integer, string or '('");
+        assert_eq!(err, "1:10: expected an expression");
     }
 
     #[test]
     fn unknown_character_reports_position() {
         let err = compile_source("print 1 $ 2;").unwrap_err();
         assert_eq!(err, "1:9: unexpected character '$'");
+    }
+
+    #[test]
+    fn names_must_be_in_scope() {
+        let err = compile_source("{ let x = 1; }\nprint x;").unwrap_err();
+        assert_eq!(err, "2:7: undefined variable 'x'");
+
+        let err = compile_source("let x = x;").unwrap_err();
+        assert_eq!(err, "1:9: undefined variable 'x'");
+
+        let err = compile_source("let x = 1;\nlet x = 2;").unwrap_err();
+        assert_eq!(err, "2:5: duplicate declaration of 'x'");
+
+        let err = compile_source("x = 1;").unwrap_err();
+        assert_eq!(err, "1:1: undefined variable 'x'");
+    }
+
+    #[test]
+    fn deeply_nested_syntax_is_a_compile_error() {
+        let source = format!("print {}1{};", "(".repeat(200), ")".repeat(200));
+        assert!(compile_source(&source)
+            .unwrap_err()
+            .contains("syntax nesting limit exceeded"));
+    }
+
+    #[test]
+    fn a_long_expression_chain_compiles() {
+        let source = format!("print 0{};", " + 1".repeat(20_000));
+        assert!(compile_source(&source).is_ok());
     }
 
     #[test]

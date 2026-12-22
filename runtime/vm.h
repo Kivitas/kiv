@@ -45,11 +45,12 @@ public:
 private:
     void binary_op(uint8_t op);
     Value pop();
+    Value& local(size_t slot);
 
     Heap heap_;
     std::vector<Value> stack_;
+    std::vector<Value> locals_;
     std::ostream& out_;
-    VmOptions opts_;
     std::unique_ptr<JitCache> jit_;
 };
 

@@ -18,6 +18,19 @@ enum KivOp : uint8_t {
     KIV_OP_MUL = 0x05,      // int*int
     KIV_OP_PRINT = 0x06,    // pops one value and writes it plus a newline
     KIV_OP_HALT = 0x07,     // end of program
+    KIV_OP_NEG = 0x08, // negate one integer
+    KIV_OP_EQ = 0x09, // compare two values for equality
+    KIV_OP_NE = 0x0A, // compare two values for inequality
+    KIV_OP_LT = 0x0B, // integer less than
+    KIV_OP_LE = 0x0C, // integer less than or equal
+    KIV_OP_GT = 0x0D, // integer greater than
+    KIV_OP_GE = 0x0E, // integer greater than or equal
+    KIV_OP_DECLARE_LOCAL = 0x0F, // pop and append a local slot
+    KIV_OP_LOAD_LOCAL = 0x10, // u32 slot index, push a copy
+    KIV_OP_STORE_LOCAL = 0x11, // u32 slot index, pop and replace
+    KIV_OP_TRUNCATE_LOCALS = 0x12, // u32 remaining local slots
+    KIV_OP_JUMP = 0x13, // u32 absolute byte offset
+    KIV_OP_JUMP_IF_FALSE = 0x14, // u32 absolute byte offset, pop integer condition
 };
 
 #endif // KIV_OPCODES_H

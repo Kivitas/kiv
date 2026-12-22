@@ -2,40 +2,69 @@
 // Copyright (C) 2026 kivitas
 // Licensed under the GNU GPL v3 or later; see the LICENSE file.
 
-//! Recursive-descent parser producing a small AST.
-//!
-//! Grammar (v0):
-//!   program  := stmt*
-//!   stmt     := 'print' expr ';'
-//!   expr     := term (('+' | '-') term)*
-//!   term     := primary ('*' primary)*
-//!   primary  := INT | STRING | '(' expr ')'
+//! Recursive-descent parser with precedence climbing for expressions.
 
 use std::fmt;
 
 use crate::lexer::{Spanned, Token};
+
+const MAX_NESTING: usize = 128;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum BinOp {
     Add,
     Sub,
     Mul,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+}
+
+impl BinOp {
+    fn from_token(token: &Token) -> Option<(Self, u8)> {
+        Some(match token {
+            Token::Eq => (Self::Eq, 1),
+            Token::Ne => (Self::Ne, 1),
+            Token::Lt => (Self::Lt, 2),
+            Token::Le => (Self::Le, 2),
+            Token::Gt => (Self::Gt, 2),
+            Token::Ge => (Self::Ge, 2),
+            Token::Plus => (Self::Add, 3),
+            Token::Minus => (Self::Sub, 3),
+            Token::Star => (Self::Mul, 4),
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Name {
+    pub text: String,
+    pub line: usize,
+    pub col: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Expr {
     Int(i64),
     Str(String),
-    Binary {
-        op: BinOp,
-        lhs: Box<Expr>,
-        rhs: Box<Expr>,
-    },
+    Local(Name),
+    Neg(Box<Expr>),
+    // A flat chain keeps long, left-associative expressions off the call stack.
+    Chain(Box<Expr>, Vec<(BinOp, Expr)>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Stmt {
     Print(Expr),
+    Let(Name, Expr),
+    Assign(Name, Expr),
+    If(Expr, Program, Program),
+    While(Expr, Program),
+    Block(Program),
 }
 
 pub type Program = Vec<Stmt>;
@@ -64,8 +93,8 @@ pub fn parse(tokens: &[Spanned]) -> Result<Program, ParseError> {
         pos: 0,
     };
     let mut program = Vec::new();
-    while p.pos < tokens.len() {
-        program.push(p.statement()?);
+    while p.peek().is_some() {
+        program.push(p.statement(0)?);
     }
     Ok(program)
 }
@@ -75,64 +104,133 @@ impl<'a> Parser<'a> {
         self.toks.get(self.pos).map(|s| &s.tok)
     }
 
-    fn error<T>(&self, msg: String) -> Result<T, ParseError> {
-        let (line, col) = match self.toks.get(self.pos).or(self.toks.last()) {
-            Some(t) => (t.line, t.col),
-            None => (1, 1),
+    fn error(&self, msg: impl Into<String>) -> ParseError {
+        let (line, col) = self
+            .toks
+            .get(self.pos)
+            .or(self.toks.last())
+            .map_or((1, 1), |t| (t.line, t.col));
+        ParseError {
+            line,
+            col,
+            msg: msg.into(),
+        }
+    }
+
+    fn check_depth(&self, depth: usize) -> Result<(), ParseError> {
+        if depth >= MAX_NESTING {
+            return Err(self.error("syntax nesting limit exceeded"));
+        }
+        Ok(())
+    }
+
+    fn take(&mut self, token: &Token) -> bool {
+        if self.peek() == Some(token) {
+            self.pos += 1;
+            return true;
+        }
+        false
+    }
+
+    fn expect(&mut self, token: &Token, what: &str) -> Result<(), ParseError> {
+        if self.take(token) {
+            return Ok(());
+        }
+        Err(self.error(format!("expected {what}")))
+    }
+
+    fn name(&mut self) -> Result<Name, ParseError> {
+        match self.toks.get(self.pos) {
+            Some(Spanned {
+                tok: Token::Ident(text),
+                line,
+                col,
+            }) => {
+                self.pos += 1;
+                Ok(Name {
+                    text: text.clone(),
+                    line: *line,
+                    col: *col,
+                })
+            }
+            _ => Err(self.error("expected a variable name")),
+        }
+    }
+
+    fn block(&mut self, depth: usize) -> Result<Program, ParseError> {
+        self.expect(&Token::LBrace, "'{'")?;
+        let mut body = Vec::new();
+        while !self.take(&Token::RBrace) {
+            if self.peek().is_none() {
+                return Err(self.error("expected '}'"));
+            }
+            body.push(self.statement(depth + 1)?);
+        }
+        Ok(body)
+    }
+
+    fn statement(&mut self, depth: usize) -> Result<Stmt, ParseError> {
+        self.check_depth(depth)?;
+        let stmt = match self.peek() {
+            Some(Token::Print) => {
+                self.pos += 1;
+                Stmt::Print(self.expr(1, depth)?)
+            }
+            Some(Token::Let | Token::Ident(_)) => {
+                let declaration = self.take(&Token::Let);
+                let name = self.name()?;
+                self.expect(&Token::Assign, "'=' after variable name")?;
+                let value = self.expr(1, depth)?;
+                if declaration {
+                    Stmt::Let(name, value)
+                } else {
+                    Stmt::Assign(name, value)
+                }
+            }
+            Some(Token::If) => {
+                self.pos += 1;
+                let cond = self.expr(1, depth)?;
+                let body = self.block(depth)?;
+                let fallback = if self.take(&Token::Else) {
+                    self.block(depth)?
+                } else {
+                    Vec::new()
+                };
+                return Ok(Stmt::If(cond, body, fallback));
+            }
+            Some(Token::While) => {
+                self.pos += 1;
+                let cond = self.expr(1, depth)?;
+                return Ok(Stmt::While(cond, self.block(depth)?));
+            }
+            Some(Token::LBrace) => return Ok(Stmt::Block(self.block(depth)?)),
+            _ => return Err(self.error("expected a statement")),
         };
-        Err(ParseError { line, col, msg })
-    }
-
-    fn expect(&mut self, want: &Token, what: &str) -> Result<(), ParseError> {
-        if self.peek() == Some(want) {
-            self.pos += 1;
-            Ok(())
-        } else {
-            self.error(format!("expected {what}"))
-        }
-    }
-
-    fn statement(&mut self) -> Result<Stmt, ParseError> {
-        self.expect(&Token::Print, "'print'")?;
-        let e = self.expr()?;
         self.expect(&Token::Semi, "';' after expression")?;
-        Ok(Stmt::Print(e))
+        Ok(stmt)
     }
 
-    fn expr(&mut self) -> Result<Expr, ParseError> {
-        let mut lhs = self.term()?;
-        loop {
-            let op = match self.peek() {
-                Some(Token::Plus) => BinOp::Add,
-                Some(Token::Minus) => BinOp::Sub,
-                _ => break,
-            };
-            self.pos += 1;
-            let rhs = self.term()?;
-            lhs = Expr::Binary {
-                op,
-                lhs: Box::new(lhs),
-                rhs: Box::new(rhs),
-            };
+    fn expr(&mut self, min_precedence: u8, depth: usize) -> Result<Expr, ParseError> {
+        let mut first = self.primary(depth)?;
+        while let Some((_, precedence)) = self.peek().and_then(BinOp::from_token) {
+            if precedence < min_precedence {
+                break;
+            }
+            let mut rest = Vec::new();
+            while let Some((op, next_precedence)) = self.peek().and_then(BinOp::from_token) {
+                if next_precedence != precedence {
+                    break;
+                }
+                self.pos += 1;
+                rest.push((op, self.expr(precedence + 1, depth)?));
+            }
+            first = Expr::Chain(Box::new(first), rest);
         }
-        Ok(lhs)
+        Ok(first)
     }
 
-    fn term(&mut self) -> Result<Expr, ParseError> {
-        let mut lhs = self.primary()?;
-        while let Some(Token::Star) = self.peek() {
-            self.pos += 1;
-            let rhs = self.primary()?;
-            lhs = Expr::Binary {
-                op: BinOp::Mul,
-                lhs: Box::new(lhs),
-                rhs: Box::new(rhs),
-            };
-        }
-        Ok(lhs)
-    }
-
-    fn primary(&mut self) -> Result<Expr, ParseError> {
+    fn primary(&mut self, depth: usize) -> Result<Expr, ParseError> {
+        self.check_depth(depth)?;
         match self.peek() {
             Some(Token::Int(n)) => {
                 self.pos += 1;
@@ -142,13 +240,18 @@ impl<'a> Parser<'a> {
                 self.pos += 1;
                 Ok(Expr::Str(s.clone()))
             }
+            Some(Token::Ident(_)) => Ok(Expr::Local(self.name()?)),
+            Some(Token::Minus) => {
+                self.pos += 1;
+                Ok(Expr::Neg(Box::new(self.primary(depth + 1)?)))
+            }
             Some(Token::LParen) => {
                 self.pos += 1;
-                let e = self.expr()?;
+                let expr = self.expr(1, depth + 1)?;
                 self.expect(&Token::RParen, "')'")?;
-                Ok(e)
+                Ok(expr)
             }
-            _ => self.error("expected an integer, string or '('".to_string()),
+            _ => Err(self.error("expected an expression")),
         }
     }
 }
@@ -161,25 +264,19 @@ mod tests {
     #[test]
     fn multiplication_binds_tighter_than_addition() {
         let prog = parse(&tokenize("print 1 + 2 * 3;").unwrap()).unwrap();
-        let expected = Stmt::Print(Expr::Binary {
-            op: BinOp::Add,
-            lhs: Box::new(Expr::Int(1)),
-            rhs: Box::new(Expr::Binary {
-                op: BinOp::Mul,
-                lhs: Box::new(Expr::Int(2)),
-                rhs: Box::new(Expr::Int(3)),
-            }),
-        });
-        assert_eq!(prog, vec![expected]);
+        let multiply = Expr::Chain(Box::new(Expr::Int(2)), vec![(BinOp::Mul, Expr::Int(3))]);
+        let add = Expr::Chain(Box::new(Expr::Int(1)), vec![(BinOp::Add, multiply)]);
+        assert_eq!(prog, vec![Stmt::Print(add)]);
     }
 
     #[test]
-    fn addition_is_left_associative() {
+    fn subtraction_chain_preserves_source_order() {
         let prog = parse(&tokenize("print 10 - 4 - 3;").unwrap()).unwrap();
-        let Stmt::Print(Expr::Binary { lhs, .. }) = &prog[0] else {
-            panic!("expected a binary print statement");
-        };
-        assert!(matches!(**lhs, Expr::Binary { op: BinOp::Sub, .. }));
+        let chain = Expr::Chain(
+            Box::new(Expr::Int(10)),
+            vec![(BinOp::Sub, Expr::Int(4)), (BinOp::Sub, Expr::Int(3))],
+        );
+        assert_eq!(prog, vec![Stmt::Print(chain)]);
     }
 
     #[test]

@@ -64,6 +64,7 @@ done
 
 expect_status 1 "$HERE/errors/syntax_error.kiv"
 expect_status 2 "$HERE/errors/type_error.kiv"
+expect_status 2 "$HERE/errors/condition_type_error.kiv" --gc-stress
 if [ "$JIT" = yes ]; then
     expect_status 2 "$HERE/errors/type_error.kiv" --jit
 fi

@@ -1,0 +1,13 @@
+let text = "kiv";
+let n = 3;
+while n {
+    let suffix = "!";
+    text = text + suffix;
+    n = n - 1;
+}
+{
+    let text = text + "?";
+    print text;
+}
+print text;
+print text == "kiv!!!";

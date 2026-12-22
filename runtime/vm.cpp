@@ -17,8 +17,8 @@ constexpr size_t kInitialGcThreshold = 1u << 20;  // 1 MiB
 }
 
 VM::VM(std::ostream& out, VmOptions opts)
-    : heap_(kInitialGcThreshold, opts.gc_stress), out_(out), opts_(opts) {
-    heap_.set_roots(&stack_);
+    : heap_(kInitialGcThreshold, opts.gc_stress), out_(out) {
+    heap_.set_roots(stack_, locals_);
     if (opts.jit) {
         if (!JitCache::supported()) {
             throw RuntimeError("JIT is not available in this build");
@@ -35,18 +35,21 @@ void VM::run(const std::vector<uint8_t>& code) {
     size_t ip = 0;
 
     stack_.clear();
+    locals_.clear();
     if (jit_) {
         jit_->reset();  // the JIT cache is keyed by offset, so it is per chunk
     }
 
     auto need = [&](size_t bytes) {
-        if (ip + bytes > n) {
+        if (ip > n || bytes > n - ip) {
             throw RuntimeError("truncated bytecode at offset " + std::to_string(ip));
         }
     };
 
     while (true) {
-        if (jit_) {
+        need(1);
+        const uint8_t op = base[ip];
+        if (jit_ && stack_.empty() && op == KIV_OP_PUSH_INT) {
             // Try to run the whole expression starting here as native code. On
             // success the result is pushed and execution resumes at its PRINT.
             int64_t value = 0;
@@ -58,8 +61,6 @@ void VM::run(const std::vector<uint8_t>& code) {
             }
         }
 
-        need(1);
-        const uint8_t op = base[ip];
         switch (op) {
             case KIV_OP_PUSH_INT:
                 need(9);
@@ -70,7 +71,9 @@ void VM::run(const std::vector<uint8_t>& code) {
             case KIV_OP_PUSH_STR: {
                 need(5);
                 const uint32_t len = read_u32(base + ip + 1);
-                need(5 + static_cast<size_t>(len));
+                if (len > n - ip - 5) {
+                    throw RuntimeError("truncated string at bytecode offset " + std::to_string(ip));
+                }
                 std::string s(reinterpret_cast<const char*>(base + ip + 5), len);
                 stack_.push_back(Value::Str(heap_.new_string(std::move(s))));
                 ip += 5 + static_cast<size_t>(len);
@@ -80,9 +83,71 @@ void VM::run(const std::vector<uint8_t>& code) {
             case KIV_OP_ADD:
             case KIV_OP_SUB:
             case KIV_OP_MUL:
+            case KIV_OP_EQ:
+            case KIV_OP_NE:
+            case KIV_OP_LT:
+            case KIV_OP_LE:
+            case KIV_OP_GT:
+            case KIV_OP_GE:
                 binary_op(op);
                 ip += 1;
                 break;
+
+            case KIV_OP_NEG: {
+                const Value v = pop();
+                if (v.tag != Tag::Int) {
+                    throw RuntimeError("type error: unary '-' requires an integer");
+                }
+                stack_.push_back(Value::Int(signed_bits(0 - static_cast<uint64_t>(v.i))));
+                ++ip;
+                break;
+            }
+
+            case KIV_OP_DECLARE_LOCAL:
+                locals_.push_back(pop());
+                ++ip;
+                break;
+
+            case KIV_OP_LOAD_LOCAL:
+            case KIV_OP_STORE_LOCAL:
+            case KIV_OP_TRUNCATE_LOCALS: {
+                need(5);
+                const uint32_t slot = read_u32(base + ip + 1);
+                if (op == KIV_OP_LOAD_LOCAL) {
+                    stack_.push_back(local(slot));
+                } else if (op == KIV_OP_STORE_LOCAL) {
+                    local(slot) = pop();
+                } else {
+                    if (slot > locals_.size()) {
+                        throw RuntimeError("invalid local count " + std::to_string(slot));
+                    }
+                    locals_.resize(slot);
+                }
+                ip += 5;
+                break;
+            }
+
+            case KIV_OP_JUMP:
+            case KIV_OP_JUMP_IF_FALSE: {
+                need(5);
+                const uint32_t target = read_u32(base + ip + 1);
+                if (target >= n) {
+                    throw RuntimeError("jump target out of range");
+                }
+                ip += 5;
+                if (op == KIV_OP_JUMP) {
+                    ip = target;
+                } else {
+                    const Value condition = pop();
+                    if (condition.tag != Tag::Int) {
+                        throw RuntimeError("type error: condition requires an integer");
+                    }
+                    if (condition.i == 0) {
+                        ip = target;
+                    }
+                }
+                break;
+            }
 
             case KIV_OP_PRINT: {
                 const Value v = pop();
@@ -116,19 +181,23 @@ void VM::binary_op(uint8_t op) {
     const Value b = stack_[top - 1];
 
     Value result = Value::Int(0);
-    if (a.tag == Tag::Int && b.tag == Tag::Int) {
-        // Unsigned arithmetic wraps well-defined, matching the JIT's machine instructions.
+    if (op == KIV_OP_EQ || op == KIV_OP_NE) {
+        const bool equal = a.tag == b.tag &&
+                           (a.tag == Tag::Int ? a.i == b.i : a.as_string() == b.as_string());
+        result = Value::Int(op == KIV_OP_EQ ? equal : !equal);
+    } else if (a.tag == Tag::Int && b.tag == Tag::Int) {
         const uint64_t x = static_cast<uint64_t>(a.i);
         const uint64_t y = static_cast<uint64_t>(b.i);
-        uint64_t r = 0;
-        if (op == KIV_OP_ADD) {
-            r = x + y;
-        } else if (op == KIV_OP_SUB) {
-            r = x - y;
-        } else {
-            r = x * y;
+        switch (op) {
+            case KIV_OP_ADD: result = Value::Int(signed_bits(x + y)); break;
+            case KIV_OP_SUB: result = Value::Int(signed_bits(x - y)); break;
+            case KIV_OP_MUL: result = Value::Int(signed_bits(x * y)); break;
+            case KIV_OP_LT: result = Value::Int(a.i < b.i); break;
+            case KIV_OP_LE: result = Value::Int(a.i <= b.i); break;
+            case KIV_OP_GT: result = Value::Int(a.i > b.i); break;
+            case KIV_OP_GE: result = Value::Int(a.i >= b.i); break;
+            default: throw RuntimeError("invalid binary opcode");
         }
-        result = Value::Int(static_cast<int64_t>(r));
     } else if (op == KIV_OP_ADD && a.tag == Tag::Str && b.tag == Tag::Str) {
         result = Value::Str(heap_.new_string(a.as_string() + b.as_string()));
     } else {
@@ -137,6 +206,13 @@ void VM::binary_op(uint8_t op) {
 
     stack_.resize(top - 2);
     stack_.push_back(result);
+}
+
+Value& VM::local(size_t slot) {
+    if (slot >= locals_.size()) {
+        throw RuntimeError("invalid local slot " + std::to_string(slot));
+    }
+    return locals_[slot];
 }
 
 Value VM::pop() {

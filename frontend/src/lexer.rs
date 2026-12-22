@@ -9,6 +9,18 @@ use std::fmt;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Token {
     Print,
+    Let,
+    If,
+    Else,
+    While,
+    Ident(String),
+    Assign,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
     Int(i64),
     Str(String),
     Plus,
@@ -16,6 +28,8 @@ pub enum Token {
     Star,
     LParen,
     RParen,
+    LBrace,
+    RBrace,
     Semi,
 }
 
@@ -109,6 +123,31 @@ pub fn tokenize(src: &str) -> Result<Vec<Spanned>, LexError> {
                 lx.bump();
                 Token::RParen
             }
+            '{' => {
+                lx.bump();
+                Token::LBrace
+            }
+            '}' => {
+                lx.bump();
+                Token::RBrace
+            }
+            '=' | '!' | '<' | '>' => {
+                lx.bump();
+                let paired = lx.peek() == Some('=');
+                if paired {
+                    lx.bump();
+                }
+                match (c, paired) {
+                    ('=', false) => Token::Assign,
+                    ('=', true) => Token::Eq,
+                    ('!', true) => Token::Ne,
+                    ('<', false) => Token::Lt,
+                    ('<', true) => Token::Le,
+                    ('>', false) => Token::Gt,
+                    ('>', true) => Token::Ge,
+                    _ => return Err(err(format!("unexpected character '{c}'"))),
+                }
+            }
             ';' => {
                 lx.bump();
                 Token::Semi
@@ -136,7 +175,7 @@ pub fn tokenize(src: &str) -> Result<Vec<Spanned>, LexError> {
                 }
                 Token::Int(n)
             }
-            c if c.is_alphabetic() => {
+            c if c.is_alphabetic() || c == '_' => {
                 let mut word = String::new();
                 while let Some(ch) = lx.peek().filter(|ch| ch.is_alphanumeric() || *ch == '_') {
                     word.push(ch);
@@ -144,7 +183,11 @@ pub fn tokenize(src: &str) -> Result<Vec<Spanned>, LexError> {
                 }
                 match word.as_str() {
                     "print" => Token::Print,
-                    other => return Err(err(format!("unknown keyword '{other}'"))),
+                    "let" => Token::Let,
+                    "if" => Token::If,
+                    "else" => Token::Else,
+                    "while" => Token::While,
+                    _ => Token::Ident(word),
                 }
             }
             other => return Err(err(format!("unexpected character '{other}'"))),

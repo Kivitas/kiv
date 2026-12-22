@@ -59,9 +59,11 @@ void Heap::sweep() {
 }
 
 void Heap::collect() {
-    if (roots_ != nullptr) {
-        for (const Value& v : *roots_) {
-            mark(v);
+    for (const auto* roots : {stack_, locals_}) {
+        if (roots != nullptr) {
+            for (const Value& v : *roots) {
+                mark(v);
+            }
         }
     }
     sweep();

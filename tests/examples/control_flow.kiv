@@ -1,0 +1,32 @@
+let total = 0;
+let n = 5;
+while n > 0 {
+    let term = n * 2;
+    total = total + term;
+    n = n - 1;
+}
+while n {
+    print "unreachable";
+}
+if total == 30 {
+    print total;
+} else {
+    print "unreachable";
+}
+if 0 {
+    print "unreachable";
+} else {
+    print -total;
+}
+{
+    let total = total + 1;
+    print total;
+    total = 0;
+}
+print total;
+print 2 + 3 * 4 >= 14 == 1;
+print -1 <= 0;
+print "kiv" != "kiv";
+print 1 != "1";
+print 9223372036854775807 + 1;
+print -(-9223372036854775807 - 1);

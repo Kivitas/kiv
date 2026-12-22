@@ -6,8 +6,17 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 
 namespace kiv {
+
+// Interpret unsigned bits as a signed two's-complement integer in C++17.
+inline int64_t signed_bits(uint64_t bits) {
+    if (bits <= static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
+        return static_cast<int64_t>(bits);
+    }
+    return -1 - static_cast<int64_t>(~bits);
+}
 
 // Bytecode immediates are little-endian; decode byte-by-byte so the
 // runtime is correct on any host byte order.
@@ -16,7 +25,7 @@ inline int64_t read_i64(const uint8_t* p) {
     for (int k = 7; k >= 0; --k) {
         v = (v << 8) | p[k];
     }
-    return static_cast<int64_t>(v);
+    return signed_bits(v);
 }
 
 inline uint32_t read_u32(const uint8_t* p) {

@@ -14,8 +14,8 @@ namespace kiv {
 
 // Non-moving mark-and-sweep collector.
 //
-// Roots are the VM value stack, registered with set_roots(). Collection runs
-// before an allocation, so every live value must already be on the stack.
+// The VM registers its operand stack and local slots as roots. Collection
+// runs before allocation, while the operands are still reachable.
 class Heap {
 public:
     struct Stats {
@@ -31,7 +31,10 @@ public:
     Heap(const Heap&) = delete;
     Heap& operator=(const Heap&) = delete;
 
-    void set_roots(const std::vector<Value>* roots) { roots_ = roots; }
+    void set_roots(const std::vector<Value>& stack, const std::vector<Value>& locals) {
+        stack_ = &stack;
+        locals_ = &locals;
+    }
 
     StringObject* new_string(std::string s);
     void collect();
@@ -43,7 +46,8 @@ private:
     void sweep();
 
     Object* objects_ = nullptr;
-    const std::vector<Value>* roots_ = nullptr;
+    const std::vector<Value>* stack_ = nullptr;
+    const std::vector<Value>* locals_ = nullptr;
     size_t bytes_ = 0;
     size_t threshold_;
     size_t initial_threshold_;
