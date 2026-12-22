@@ -24,6 +24,10 @@ pub const OP_STORE_LOCAL: u8 = 0x11;
 pub const OP_TRUNCATE_LOCALS: u8 = 0x12;
 pub const OP_JUMP: u8 = 0x13;
 pub const OP_JUMP_IF_FALSE: u8 = 0x14;
+pub const OP_FUNCTION: u8 = 0x15;
+pub const OP_CALL: u8 = 0x16;
+pub const OP_RETURN: u8 = 0x17;
+pub const OP_POP: u8 = 0x18;
 
 #[cfg(test)]
 mod tests {
@@ -53,6 +57,10 @@ mod tests {
             ("TRUNCATE_LOCALS", OP_TRUNCATE_LOCALS),
             ("JUMP", OP_JUMP),
             ("JUMP_IF_FALSE", OP_JUMP_IF_FALSE),
+            ("FUNCTION", OP_FUNCTION),
+            ("CALL", OP_CALL),
+            ("RETURN", OP_RETURN),
+            ("POP", OP_POP),
         ];
         for (name, value) in pairs {
             let needle = format!("KIV_OP_{name} = 0x{value:02X}");

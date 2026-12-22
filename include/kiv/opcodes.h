@@ -31,6 +31,10 @@ enum KivOp : uint8_t {
     KIV_OP_TRUNCATE_LOCALS = 0x12, // u32 remaining local slots
     KIV_OP_JUMP = 0x13, // u32 absolute byte offset
     KIV_OP_JUMP_IF_FALSE = 0x14, // u32 absolute byte offset, pop integer condition
+    KIV_OP_FUNCTION = 0x15, // u32 arity, entry marker for CALL
+    KIV_OP_CALL = 0x16, // u32 entry offset, u32 arity
+    KIV_OP_RETURN = 0x17, // return the sole operand of the active frame
+    KIV_OP_POP = 0x18, // discard an operand
 };
 
 #endif // KIV_OPCODES_H

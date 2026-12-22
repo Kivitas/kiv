@@ -1,0 +1,31 @@
+let i = 0;
+let total = 0;
+while i < 5 {
+    let outer = "outer";
+    i = i + 1;
+    {
+        let temp = "drop me";
+        if i == 2 {
+            continue;
+        }
+    }
+    let inner = 0;
+    while inner < 10 {
+        let temp = "also drop me";
+        inner = inner + 1;
+        if inner == 1 {
+            continue;
+        }
+        total = total + i;
+        break;
+    }
+    if i == 4 {
+        let outer = outer + " branch";
+        print outer;
+        break;
+    }
+}
+let reuse = "after";
+print reuse;
+print total;
+print i;

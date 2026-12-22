@@ -52,6 +52,7 @@ pub enum Expr {
     Int(i64),
     Str(String),
     Local(Name),
+    Call(Name, Vec<Expr>),
     Neg(Box<Expr>),
     // A flat chain keeps long, left-associative expressions off the call stack.
     Chain(Box<Expr>, Vec<(BinOp, Expr)>),
@@ -65,9 +66,20 @@ pub enum Stmt {
     If(Expr, Program, Program),
     While(Expr, Program),
     Block(Program),
+    Function(Name, Vec<Name>, Program),
+    Return(Location, Option<Expr>),
+    Break(Location),
+    Continue(Location),
+    Call(Name, Vec<Expr>),
 }
 
 pub type Program = Vec<Stmt>;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Location {
+    pub line: usize,
+    pub col: usize,
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParseError {
@@ -104,12 +116,18 @@ impl<'a> Parser<'a> {
         self.toks.get(self.pos).map(|s| &s.tok)
     }
 
-    fn error(&self, msg: impl Into<String>) -> ParseError {
-        let (line, col) = self
-            .toks
+    fn location(&self) -> Location {
+        self.toks
             .get(self.pos)
             .or(self.toks.last())
-            .map_or((1, 1), |t| (t.line, t.col));
+            .map_or(Location { line: 1, col: 1 }, |token| Location {
+                line: token.line,
+                col: token.col,
+            })
+    }
+
+    fn error(&self, msg: impl Into<String>) -> ParseError {
+        let Location { line, col } = self.location();
         ParseError {
             line,
             col,
@@ -139,7 +157,7 @@ impl<'a> Parser<'a> {
         Err(self.error(format!("expected {what}")))
     }
 
-    fn name(&mut self) -> Result<Name, ParseError> {
+    fn name(&mut self, what: &str) -> Result<Name, ParseError> {
         match self.toks.get(self.pos) {
             Some(Spanned {
                 tok: Token::Ident(text),
@@ -153,8 +171,24 @@ impl<'a> Parser<'a> {
                     col: *col,
                 })
             }
-            _ => Err(self.error("expected a variable name")),
+            _ => Err(self.error(format!("expected {what}"))),
         }
+    }
+
+    fn parenthesized_list<T>(
+        &mut self,
+        mut item: impl FnMut(&mut Self) -> Result<T, ParseError>,
+    ) -> Result<Vec<T>, ParseError> {
+        self.expect(&Token::LParen, "'('")?;
+        let mut items = Vec::new();
+        while !self.take(&Token::RParen) {
+            items.push(item(self)?);
+            if !self.take(&Token::Comma) {
+                self.expect(&Token::RParen, "',' or ')'")?;
+                break;
+            }
+        }
+        Ok(items)
     }
 
     fn block(&mut self, depth: usize) -> Result<Program, ParseError> {
@@ -176,16 +210,49 @@ impl<'a> Parser<'a> {
                 self.pos += 1;
                 Stmt::Print(self.expr(1, depth)?)
             }
-            Some(Token::Let | Token::Ident(_)) => {
-                let declaration = self.take(&Token::Let);
-                let name = self.name()?;
+            Some(Token::Let) => {
+                self.pos += 1;
+                let name = self.name("a variable name")?;
                 self.expect(&Token::Assign, "'=' after variable name")?;
-                let value = self.expr(1, depth)?;
-                if declaration {
-                    Stmt::Let(name, value)
+                Stmt::Let(name, self.expr(1, depth)?)
+            }
+            Some(Token::Ident(_)) => {
+                let name = self.name("a name")?;
+                if self.take(&Token::Assign) {
+                    Stmt::Assign(name, self.expr(1, depth)?)
                 } else {
-                    Stmt::Assign(name, value)
+                    Stmt::Call(name, self.parenthesized_list(|p| p.expr(1, depth + 1))?)
                 }
+            }
+            Some(Token::Fn) => {
+                if depth != 0 {
+                    return Err(self.error("functions must be declared at top level"));
+                }
+                self.pos += 1;
+                let name = self.name("a function name")?;
+                let params = self.parenthesized_list(|p| p.name("a parameter name"))?;
+                return Ok(Stmt::Function(name, params, self.block(depth)?));
+            }
+            Some(Token::Return) => {
+                let at = self.location();
+                self.pos += 1;
+                if self.take(&Token::Semi) {
+                    return Ok(Stmt::Return(at, None));
+                }
+                Stmt::Return(at, Some(self.expr(1, depth)?))
+            }
+            Some(Token::Break | Token::Continue) => {
+                let at = self.location();
+                let is_break = self.take(&Token::Break);
+                if !is_break {
+                    self.pos += 1;
+                }
+                self.expect(&Token::Semi, "';' after loop control")?;
+                return Ok(if is_break {
+                    Stmt::Break(at)
+                } else {
+                    Stmt::Continue(at)
+                });
             }
             Some(Token::If) => {
                 self.pos += 1;
@@ -240,7 +307,17 @@ impl<'a> Parser<'a> {
                 self.pos += 1;
                 Ok(Expr::Str(s.clone()))
             }
-            Some(Token::Ident(_)) => Ok(Expr::Local(self.name()?)),
+            Some(Token::Ident(_)) => {
+                let name = self.name("a name")?;
+                if self.peek() == Some(&Token::LParen) {
+                    Ok(Expr::Call(
+                        name,
+                        self.parenthesized_list(|p| p.expr(1, depth + 1))?,
+                    ))
+                } else {
+                    Ok(Expr::Local(name))
+                }
+            }
             Some(Token::Minus) => {
                 self.pos += 1;
                 Ok(Expr::Neg(Box::new(self.primary(depth + 1)?)))

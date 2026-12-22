@@ -5,6 +5,7 @@
 
 #include <kiv/opcodes.h>
 
+#include <cstddef>
 #include <string>
 
 #include "bytecode.h"
@@ -14,7 +15,18 @@ namespace kiv {
 
 namespace {
 constexpr size_t kInitialGcThreshold = 1u << 20;  // 1 MiB
-}
+constexpr size_t kMaxCallDepth = 1024;
+constexpr size_t kCallSize = 1 + 2 * sizeof(uint32_t);
+constexpr size_t kFunctionSize = 1 + sizeof(uint32_t);
+
+// Each function sees only its own suffix of the shared operand and local stacks.
+// The caller's values remain in those stacks as collector roots.
+struct CallFrame {
+    size_t return_ip = 0;
+    size_t stack_base = 0;
+    size_t locals_base = 0;
+};
+} // namespace
 
 VM::VM(std::ostream& out, VmOptions opts)
     : heap_(kInitialGcThreshold, opts.gc_stress), out_(out) {
@@ -33,6 +45,8 @@ void VM::run(const std::vector<uint8_t>& code) {
     const uint8_t* base = code.data();
     const size_t n = code.size();
     size_t ip = 0;
+    CallFrame frame;
+    std::vector<CallFrame> callers;
 
     stack_.clear();
     locals_.clear();
@@ -49,7 +63,7 @@ void VM::run(const std::vector<uint8_t>& code) {
     while (true) {
         need(1);
         const uint8_t op = base[ip];
-        if (jit_ && stack_.empty() && op == KIV_OP_PUSH_INT) {
+        if (jit_ && stack_.size() == frame.stack_base && op == KIV_OP_PUSH_INT) {
             // Try to run the whole expression starting here as native code. On
             // success the result is pushed and execution resumes at its PRINT.
             int64_t value = 0;
@@ -89,12 +103,12 @@ void VM::run(const std::vector<uint8_t>& code) {
             case KIV_OP_LE:
             case KIV_OP_GT:
             case KIV_OP_GE:
-                binary_op(op);
+                binary_op(op, frame.stack_base);
                 ip += 1;
                 break;
 
             case KIV_OP_NEG: {
-                const Value v = pop();
+                const Value v = pop(frame.stack_base);
                 if (v.tag != Tag::Int) {
                     throw RuntimeError("type error: unary '-' requires an integer");
                 }
@@ -104,7 +118,7 @@ void VM::run(const std::vector<uint8_t>& code) {
             }
 
             case KIV_OP_DECLARE_LOCAL:
-                locals_.push_back(pop());
+                locals_.push_back(pop(frame.stack_base));
                 ++ip;
                 break;
 
@@ -114,14 +128,14 @@ void VM::run(const std::vector<uint8_t>& code) {
                 need(5);
                 const uint32_t slot = read_u32(base + ip + 1);
                 if (op == KIV_OP_LOAD_LOCAL) {
-                    stack_.push_back(local(slot));
+                    stack_.push_back(local(slot, frame.locals_base));
                 } else if (op == KIV_OP_STORE_LOCAL) {
-                    local(slot) = pop();
+                    local(slot, frame.locals_base) = pop(frame.stack_base);
                 } else {
-                    if (slot > locals_.size()) {
+                    if (slot > locals_.size() - frame.locals_base) {
                         throw RuntimeError("invalid local count " + std::to_string(slot));
                     }
-                    locals_.resize(slot);
+                    locals_.resize(frame.locals_base + slot);
                 }
                 ip += 5;
                 break;
@@ -138,7 +152,7 @@ void VM::run(const std::vector<uint8_t>& code) {
                 if (op == KIV_OP_JUMP) {
                     ip = target;
                 } else {
-                    const Value condition = pop();
+                    const Value condition = pop(frame.stack_base);
                     if (condition.tag != Tag::Int) {
                         throw RuntimeError("type error: condition requires an integer");
                     }
@@ -149,8 +163,58 @@ void VM::run(const std::vector<uint8_t>& code) {
                 break;
             }
 
+            case KIV_OP_CALL: {
+                need(kCallSize);
+                const size_t entry = read_u32(base + ip + 1);
+                const size_t arity = read_u32(base + ip + 1 + sizeof(uint32_t));
+                if (entry >= n || n - entry <= kFunctionSize || base[entry] != KIV_OP_FUNCTION) {
+                    throw RuntimeError("invalid function entry");
+                }
+                if (arity != read_u32(base + entry + 1)) {
+                    throw RuntimeError("function arity mismatch");
+                }
+                if (arity > stack_.size() - frame.stack_base) {
+                    throw RuntimeError("stack underflow");
+                }
+                if (callers.size() == kMaxCallDepth) {
+                    throw RuntimeError("maximum function call depth exceeded");
+                }
+
+                const size_t arguments = stack_.size() - arity;
+                const size_t locals_base = locals_.size();
+                callers.push_back(frame);
+                const auto first_argument = stack_.end() - static_cast<std::ptrdiff_t>(arity);
+                locals_.insert(locals_.end(), first_argument, stack_.end());
+                stack_.resize(arguments);
+                frame = {ip + kCallSize, arguments, locals_base};
+                ip = entry + kFunctionSize;
+                break;
+            }
+
+            case KIV_OP_RETURN:
+                if (callers.empty()) {
+                    throw RuntimeError("return outside a function");
+                }
+                if (stack_.size() - frame.stack_base != 1) {
+                    throw RuntimeError("function must return exactly one value");
+                }
+                // The result is already above the preserved caller operands.
+                locals_.resize(frame.locals_base);
+                ip = frame.return_ip;
+                frame = callers.back();
+                callers.pop_back();
+                break;
+
+            case KIV_OP_FUNCTION:
+                throw RuntimeError("function entry reached without a call");
+
+            case KIV_OP_POP:
+                pop(frame.stack_base);
+                ++ip;
+                break;
+
             case KIV_OP_PRINT: {
-                const Value v = pop();
+                const Value v = pop(frame.stack_base);
                 if (v.tag == Tag::Int) {
                     out_ << v.i;
                 } else {
@@ -162,6 +226,9 @@ void VM::run(const std::vector<uint8_t>& code) {
             }
 
             case KIV_OP_HALT:
+                if (!callers.empty()) {
+                    throw RuntimeError("function halted without returning");
+                }
                 return;
 
             default:
@@ -171,8 +238,8 @@ void VM::run(const std::vector<uint8_t>& code) {
     }
 }
 
-void VM::binary_op(uint8_t op) {
-    if (stack_.size() < 2) {
+void VM::binary_op(uint8_t op, size_t stack_base) {
+    if (stack_.size() - stack_base < 2) {
         throw RuntimeError("stack underflow");
     }
     const size_t top = stack_.size();
@@ -208,15 +275,15 @@ void VM::binary_op(uint8_t op) {
     stack_.push_back(result);
 }
 
-Value& VM::local(size_t slot) {
-    if (slot >= locals_.size()) {
+Value& VM::local(size_t slot, size_t locals_base) {
+    if (slot >= locals_.size() - locals_base) {
         throw RuntimeError("invalid local slot " + std::to_string(slot));
     }
-    return locals_[slot];
+    return locals_[locals_base + slot];
 }
 
-Value VM::pop() {
-    if (stack_.empty()) {
+Value VM::pop(size_t stack_base) {
+    if (stack_.size() == stack_base) {
         throw RuntimeError("stack underflow");
     }
     const Value v = stack_.back();

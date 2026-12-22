@@ -13,6 +13,10 @@ pub enum Token {
     If,
     Else,
     While,
+    Fn,
+    Return,
+    Break,
+    Continue,
     Ident(String),
     Assign,
     Eq,
@@ -31,6 +35,7 @@ pub enum Token {
     LBrace,
     RBrace,
     Semi,
+    Comma,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -152,6 +157,10 @@ pub fn tokenize(src: &str) -> Result<Vec<Spanned>, LexError> {
                 lx.bump();
                 Token::Semi
             }
+            ',' => {
+                lx.bump();
+                Token::Comma
+            }
             '"' => {
                 lx.bump();
                 let mut s = String::new();
@@ -187,6 +196,10 @@ pub fn tokenize(src: &str) -> Result<Vec<Spanned>, LexError> {
                     "if" => Token::If,
                     "else" => Token::Else,
                     "while" => Token::While,
+                    "fn" => Token::Fn,
+                    "return" => Token::Return,
+                    "break" => Token::Break,
+                    "continue" => Token::Continue,
                     _ => Token::Ident(word),
                 }
             }

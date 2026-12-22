@@ -43,9 +43,9 @@ public:
     const Heap& heap() const { return heap_; }
 
 private:
-    void binary_op(uint8_t op);
-    Value pop();
-    Value& local(size_t slot);
+    void binary_op(uint8_t op, size_t stack_base);
+    Value pop(size_t stack_base);
+    Value& local(size_t slot, size_t locals_base);
 
     Heap heap_;
     std::vector<Value> stack_;

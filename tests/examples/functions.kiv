@@ -1,0 +1,70 @@
+# Forward calls, mutual recursion, and parameters in their own lexical scope.
+let n = 100;
+print factorial(6);
+print is_even(8);
+print is_odd(8);
+print n;
+
+fn factorial(n) {
+    if n <= 1 {
+        return 1;
+    }
+    return n * factorial(n - 1);
+}
+
+fn is_even(n) {
+    if n == 0 {
+        return 1;
+    }
+    return is_odd(n - 1);
+}
+
+fn is_odd(n) {
+    if n == 0 {
+        return 0;
+    }
+    return is_even(n - 1);
+}
+
+# The caller's pending operand, parameter, and locals must survive callee GC.
+fn wrap(text, depth) {
+    let suffix = "]";
+    if depth == 0 {
+        return text;
+    }
+    return "[" + wrap(text, depth - 1) + suffix;
+}
+print "result: " + wrap("kiv", 3);
+
+# Each argument evaluates once, from left to right.
+fn trace(n) {
+    print n;
+    return n;
+}
+fn pair(a, b) {
+    return a * 10 + b;
+}
+print pair(trace(2), trace(7));
+
+fn fallback() {
+    { let marker = "unused"; }
+}
+fn early() {
+    {
+        let marker = "unused";
+        return;
+    }
+}
+print fallback();
+print early();
+trace(42);
+
+fn shadow(value) {
+    {
+        let value = value + 1;
+        value = value * 2;
+        print value;
+    }
+    return value;
+}
+print shadow(3);
